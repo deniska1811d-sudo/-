@@ -17,7 +17,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 1. Поиск проекта или распаковка ZIP
+      # Поиск проекта или автоматическая распаковка ZIP
       - name: Find and unpack Godot project
         id: project
         shell: bash
@@ -38,6 +38,7 @@ jobs:
             fi
 
             echo "Found archive: $ZIP_FILE"
+
             mkdir -p "$GITHUB_WORKSPACE/unpacked"
             unzip -oq "$ZIP_FILE" -d "$GITHUB_WORKSPACE/unpacked"
 
@@ -51,24 +52,27 @@ jobs:
           fi
 
           PROJECT_DIR="$(dirname "$PROJECT_FILE")"
+
           echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-          echo "Project found: $PROJECT_DIR"
+          echo "Godot project: $PROJECT_DIR"
+
           ls -la "$PROJECT_DIR"
 
-      # 2. Java 17
+      # Java 17
       - name: Install Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      # 3. Установка Android SDK без setup-android
+      # Android SDK
       - name: Install Android SDK
         shell: bash
         run: |
           set -euo pipefail
 
           ANDROID_SDK_ROOT="$RUNNER_TEMP/android-sdk"
+
           mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools"
 
           echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
@@ -81,16 +85,16 @@ jobs:
             -O "$RUNNER_TEMP/android-tools.zip"
 
           mkdir -p "$RUNNER_TEMP/android-tools"
+
           unzip -q "$RUNNER_TEMP/android-tools.zip" \
             -d "$RUNNER_TEMP/android-tools"
 
           mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools/latest"
+
           mv "$RUNNER_TEMP/android-tools/cmdline-tools/"* \
             "$ANDROID_SDK_ROOT/cmdline-tools/latest/"
 
-          echo "ANDROID SDK installed"
-
-      # 4. Установка компонентов SDK
+      # SDK components
       - name: Install Android SDK components
         shell: bash
         run: |
@@ -105,9 +109,7 @@ jobs:
             "ndk;23.2.8568313" \
             "cmake;3.10.2.4988404"
 
-          echo "Android SDK components installed"
-
-      # 5. Godot 4.3
+      # Godot 4.3
       - name: Download Godot 4.3
         shell: bash
         run: |
@@ -126,9 +128,10 @@ jobs:
             -name 'Godot_v4.3-stable_linux.x86_64' | head -n 1)"
 
           chmod +x "$GODOT_BIN"
+
           echo "GODOT_BIN=$GODOT_BIN" >> "$GITHUB_ENV"
 
-      # 6. Android export templates Godot
+      # Android templates
       - name: Install Godot Android export templates
         shell: bash
         run: |
@@ -149,7 +152,7 @@ jobs:
           cp -a "$RUNNER_TEMP/templates/templates/." \
             "$TEMPLATE_DIR/"
 
-      # 7. Настройка Godot
+      # Godot SDK paths
       - name: Configure Godot Android SDK
         shell: bash
         run: |
@@ -165,7 +168,7 @@ jobs:
           export/android/java_sdk_path = "$JAVA_HOME"
           EOF
 
-      # 8. Импорт проекта
+      # Import
       - name: Import Godot project
         env:
           PROJECT_DIR: ${{ steps.project.outputs.dir }}
@@ -173,21 +176,34 @@ jobs:
         run: |
           set -euo pipefail
 
-          "$GODOT_BIN" --headless --editor \
-            --path "$PROJECT_DIR" --quit
+          "$GODOT_BIN" \
+            --headless \
+            --editor \
+            --path "$PROJECT_DIR" \
+            --quit
 
-      # 9. Сборка APK
+      # Diagnose and build
       - name: Build Android APK
         env:
           PROJECT_DIR: ${{ steps.project.outputs.dir }}
         shell: bash
         run: |
-          set -euo pipefail
+          set -euxo pipefail
+
+          echo "Checking export preset..."
+          cat "$PROJECT_DIR/export_presets.cfg"
+
+          echo "Checking Android templates..."
+          ls -la "$HOME/.local/share/godot/export_templates/4.3.stable/"
+
+          echo "Checking SDK..."
+          sdkmanager --list_installed
 
           mkdir -p "$PROJECT_DIR/build"
 
           "$GODOT_BIN" \
             --headless \
+            --verbose \
             --path "$PROJECT_DIR" \
             --export-debug "Android" \
             "$PROJECT_DIR/build/MoiMalysh3D.apk"
@@ -199,7 +215,7 @@ jobs:
 
           ls -lh "$PROJECT_DIR/build/MoiMalysh3D.apk"
 
-      # 10. Загрузка APK
+      # Upload
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
