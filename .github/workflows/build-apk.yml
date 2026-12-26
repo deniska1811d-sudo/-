@@ -1,6 +1,75 @@
-     - name: Install Android SDK tools
+
+name: Build Moi Malysh 3D APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  build-android:
+    runs-on: ubuntu-22.04
+
+    steps:
+      # 1. Получаем файлы GitHub
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # 2. Ищем Godot-проект или распаковываем ZIP
+      - name: Find and unpack Godot project
+        id: project
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          PROJECT_FILE="$(find . -type f -name project.godot \
+            -not -path './.git/*' \
+            -not -path './unpacked/*' | head -n 1 || true)"
+
+          if [ -z "$PROJECT_FILE" ]; then
+            ZIP_FILE="$(find . -type f -iname '*.zip' \
+              -not -path './.git/*' | head -n 1 || true)"
+
+            if [ -z "$ZIP_FILE" ]; then
+              echo "ERROR: ZIP archive not found"
+              exit 1
+            fi
+
+            echo "Found archive: $ZIP_FILE"
+            mkdir -p "$GITHUB_WORKSPACE/unpacked"
+            unzip -oq "$ZIP_FILE" -d "$GITHUB_WORKSPACE/unpacked"
+
+            PROJECT_FILE="$(find "$GITHUB_WORKSPACE/unpacked" \
+              -type f -name project.godot | head -n 1 || true)"
+          fi
+
+          if [ -z "$PROJECT_FILE" ]; then
+            echo "ERROR: project.godot not found"
+            exit 1
+          fi
+
+          PROJECT_DIR="$(dirname "$PROJECT_FILE")"
+
+          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "Project found: $PROJECT_DIR"
+
+          ls -la "$PROJECT_DIR"
+
+      # 3. Устанавливаем Java
+      - name: Install Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # 4. Подключаем Android SDK
+      - name: Install Android SDK tools
         uses: android-actions/setup-android@v3
 
+      # 5. Устанавливаем компоненты SDK по отдельности
       - name: Install Android SDK components
         shell: bash
         run: |
@@ -16,3 +85,110 @@
 
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+
+      # 6. Скачиваем Godot 4.3
+      - name: Download Godot 4.3
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p "$RUNNER_TEMP/godot"
+
+          wget -q \
+            https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip \
+            -O "$RUNNER_TEMP/godot.zip"
+
+          unzip -oq "$RUNNER_TEMP/godot.zip" \
+            -d "$RUNNER_TEMP/godot"
+
+          GODOT_BIN="$(find "$RUNNER_TEMP/godot" -type f \
+            -name 'Godot_v4.3-stable_linux.x86_64' | head -n 1)"
+
+          chmod +x "$GODOT_BIN"
+
+          echo "GODOT_BIN=$GODOT_BIN" >> "$GITHUB_ENV"
+
+      # 7. Устанавливаем Android export templates
+      - name: Install Godot Android export templates
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          TEMPLATE_DIR="$HOME/.local/share/godot/export_templates/4.3.stable"
+
+          mkdir -p "$TEMPLATE_DIR"
+          mkdir -p "$RUNNER_TEMP/templates"
+
+          wget -q \
+            https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz \
+            -O "$RUNNER_TEMP/templates.tpz"
+
+          unzip -oq "$RUNNER_TEMP/templates.tpz" \
+            -d "$RUNNER_TEMP/templates"
+
+          cp -a "$RUNNER_TEMP/templates/templates/." \
+            "$TEMPLATE_DIR/"
+
+      # 8. Настраиваем Android для Godot
+      - name: Configure Godot Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p "$HOME/.config/godot"
+
+          cat > "$HOME/.config/godot/editor_settings-4.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          EOF
+
+      # 9. Импортируем проект
+      - name: Import Godot project
+        env:
+          PROJECT_DIR: ${{ steps.project.outputs.dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          "$GODOT_BIN" \
+            --headless \
+            --editor \
+            --path "$PROJECT_DIR" \
+            --quit
+
+      # 10. Собираем APK
+      - name: Build Android APK
+        env:
+          PROJECT_DIR: ${{ steps.project.outputs.dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p "$PROJECT_DIR/build"
+
+          echo "Starting Android APK export..."
+
+          "$GODOT_BIN" \
+            --headless \
+            --path "$PROJECT_DIR" \
+            --export-debug "Android" \
+            "$PROJECT_DIR/build/MoiMalysh3D.apk"
+
+          if [ ! -s "$PROJECT_DIR/build/MoiMalysh3D.apk" ]; then
+            echo "ERROR: APK was not created"
+            exit 1
+          fi
+
+          ls -lh "$PROJECT_DIR/build/MoiMalysh3D.apk"
+
+      # 11. Загружаем APK для скачивания
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MoiMalysh3D-Android-APK
+          path: ${{ steps.project.outputs.dir }}/build/MoiMalysh3D.apk
+          if-no-files-found: error
+          retention-days: 14
