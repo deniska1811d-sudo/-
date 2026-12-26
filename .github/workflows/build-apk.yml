@@ -14,11 +14,11 @@ jobs:
     runs-on: ubuntu-22.04
 
     steps:
-      # 1. Получение файлов репозитория
+      # 1. Получаем файлы репозитория
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Поиск Godot-проекта или распаковка ZIP
+      # 2. Ищем проект или распаковываем ZIP
       - name: Find and unpack Godot project
         id: project
         shell: bash
@@ -53,8 +53,7 @@ jobs:
 
           PROJECT_DIR="$(dirname "$PROJECT_FILE")"
           echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-
-          echo "Godot project: $PROJECT_DIR"
+          echo "Project: $PROJECT_DIR"
           ls -la "$PROJECT_DIR"
 
       # 3. Java 17
@@ -64,7 +63,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # 4. Android SDK command-line tools
+      # 4. Android SDK
       - name: Install Android SDK
         shell: bash
         run: |
@@ -91,7 +90,7 @@ jobs:
           mv "$RUNNER_TEMP/android-tools/cmdline-tools/"* \
             "$ANDROID_SDK_ROOT/cmdline-tools/latest/"
 
-      # 5. Android SDK components
+      # 5. SDK components
       - name: Install Android SDK components
         shell: bash
         run: |
@@ -127,7 +126,7 @@ jobs:
           chmod +x "$GODOT_BIN"
           echo "GODOT_BIN=$GODOT_BIN" >> "$GITHUB_ENV"
 
-      # 7. Godot Android export templates
+      # 7. Export templates
       - name: Install Godot Android export templates
         shell: bash
         run: |
@@ -148,8 +147,8 @@ jobs:
           cp -a "$RUNNER_TEMP/templates/templates/." \
             "$TEMPLATE_DIR/"
 
-      # 8. Android debug keystore and Godot settings
-      - name: Configure Godot Android SDK and debug keystore
+      # 8. Debug key and Godot settings
+      - name: Configure Godot Android SDK
         shell: bash
         run: |
           set -euo pipefail
@@ -179,7 +178,7 @@ jobs:
           export/android/debug_keystore_pass = "android"
           EOF
 
-      # 9. Import Godot project
+      # 9. Import project
       - name: Import Godot project
         env:
           PROJECT_DIR: ${{ steps.project.outputs.dir }}
@@ -193,7 +192,28 @@ jobs:
             --path "$PROJECT_DIR" \
             --quit
 
-      # 10. Show export configuration
+      # 10. Install Android Build Template
+      - name: Install Android Build Template
+        env:
+          PROJECT_DIR: ${{ steps.project.outputs.dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          "$GODOT_BIN" \
+            --headless \
+            --editor \
+            --path "$PROJECT_DIR" \
+            --install-android-build-template
+
+          if [ ! -d "$PROJECT_DIR/android/build" ]; then
+            echo "ERROR: Android build template not installed"
+            exit 1
+          fi
+
+          echo "Android build template installed"
+
+      # 11. Diagnose project
       - name: Diagnose Android export
         env:
           PROJECT_DIR: ${{ steps.project.outputs.dir }}
@@ -201,16 +221,19 @@ jobs:
         run: |
           set -euo pipefail
 
+          echo "===== PROJECT ====="
+          ls -la "$PROJECT_DIR"
+
           echo "===== EXPORT PRESETS ====="
           cat "$PROJECT_DIR/export_presets.cfg"
+
+          echo "===== ANDROID TEMPLATE ====="
+          find "$PROJECT_DIR/android" -maxdepth 2 -type f | head -n 50
 
           echo "===== GODOT TEMPLATES ====="
           ls -la "$HOME/.local/share/godot/export_templates/4.3.stable/"
 
-          echo "===== ANDROID SDK ====="
-          sdkmanager --list_installed
-
-      # 11. Build APK
+      # 12. Build APK
       - name: Build Android APK
         env:
           PROJECT_DIR: ${{ steps.project.outputs.dir }}
@@ -234,7 +257,7 @@ jobs:
 
           ls -lh "$PROJECT_DIR/build/MoiMalysh3D.apk"
 
-      # 12. Upload APK
+      # 13. Upload APK
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
