@@ -1,9 +1,14 @@
-name: Build Vitya Service Android APK
+name: Build APK from ZIP archive
 
 on:
   workflow_dispatch:
   push:
-    branches: [ main, master ]
+    paths:
+      - '*.zip'
+      - '.github/workflows/build-apk.yml'
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -12,32 +17,25 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Unpack project ZIP
+      - name: Find and unpack Android project ZIP
         shell: bash
         run: |
-          set -e
-          ZIP_FILE="$(find . -maxdepth 1 -type f -iname '*.zip' | head -n 1)"
-          if [ -z "$ZIP_FILE" ]; then
-            echo "Не найден ZIP-архив в корне репозитория."
-            echo "Загрузите vitya_service_android_only.zip в корень репозитория."
+          set -euo pipefail
+          ARCHIVE="$(find . -maxdepth 1 -type f -iname '*.zip' | head -n 1)"
+          if [ -z "$ARCHIVE" ]; then
+            echo "В корне репозитория не найден ZIP-архив Android-проекта."
             exit 1
           fi
-
-          mkdir -p _unpacked
-          unzip -oq "$ZIP_FILE" -d _unpacked
-
-          PACKAGE_FILE="$(find _unpacked -type f -name package.json | head -n 1)"
-          if [ -z "$PACKAGE_FILE" ]; then
-            echo "В архиве не найден package.json."
+          mkdir -p unpacked
+          unzip -q "$ARCHIVE" -d unpacked
+          SETTINGS="$(find unpacked -type f \( -name settings.gradle -o -name settings.gradle.kts \) | head -n 1)"
+          if [ -z "$SETTINGS" ]; then
+            echo "В ZIP не найден settings.gradle."
             exit 1
           fi
-
-          PROJECT_DIR="$(dirname "$PACKAGE_FILE")"
-          cp -a "$PROJECT_DIR"/. .
-          test -f package.json
-          test -f capacitor.config.json
-          test -d www
-          echo "Проект успешно распакован."
+          PROJECT_DIR="$(dirname "$SETTINGS")"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          test -d "$PROJECT_DIR/app"
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -45,34 +43,36 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - name: Configure Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          SDKMANAGER="$(find "$SDK/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager не найден."
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses >/dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
-          node-version: '20'
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          packages: 'platform-tools'
-
-      - name: Install dependencies
-        run: npm install
-
-      - name: Create Android project
-        run: npx cap add android
-
-      - name: Sync application
-        run: npx cap sync android
+          gradle-version: '8.9'
 
       - name: Build APK
-        working-directory: android
+        shell: bash
         run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug
+          set -euo pipefail
+          cd "$PROJECT_DIR"
+          gradle --no-daemon clean assembleDebug
 
-      - name: Upload APK
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Vitya-Service-Android-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: MoiMalysh-debug-apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
