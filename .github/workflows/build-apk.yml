@@ -1,54 +1,59 @@
 name: Build Moi Malysh 3D APK
-
 on:
   workflow_dispatch:
   push:
     branches: [ main, master ]
-    paths:
-      - '**'
-      - '.github/workflows/build-apk.yml'
-
+    paths: [ '**', '.github/workflows/build-apk.yml' ]
 permissions:
   contents: read
-
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Find Godot project
+      - name: Find project or automatically unpack ZIP
         id: project
         shell: bash
         run: |
           set -euo pipefail
-          PROJECT_FILE="$(find . -type f -name project.godot -not -path './.git/*' | head -n 1)"
+          find_project() { find . -type f -name project.godot -not -path './.git/*' -not -path './.github/*' -print -quit; }
+          PROJECT_FILE="$(find_project || true)"
           if [ -z "$PROJECT_FILE" ]; then
-            echo 'ERROR: Не найден project.godot. Загрузите содержимое папки MoiMalysh_3D_FullGame в репозиторий.'
+            mkdir -p .github-unpacked
+            mapfile -d '' ZIP_FILES < <(find . -type f -iname '*.zip' -not -path './.git/*' -not -path './.github-unpacked/*' -print0)
+            if [ "${#ZIP_FILES[@]}" -eq 0 ]; then
+              echo 'ERROR: Не найден project.godot и не найден ZIP проекта в репозитории.'
+              exit 1
+            fi
+            for ZIP_FILE in "${ZIP_FILES[@]}"; do
+              DEST=".github-unpacked/$(basename "${ZIP_FILE%.zip}")"
+              mkdir -p "$DEST"
+              echo "Автораспаковка $ZIP_FILE"
+              unzip -oq "$ZIP_FILE" -d "$DEST"
+            done
+            PROJECT_FILE="$(find_project || true)"
+          fi
+          if [ -z "$PROJECT_FILE" ]; then
+            echo 'ERROR: Архивы распакованы, но project.godot внутри не найден.'
+            find .github-unpacked -maxdepth 5 -type f | head -n 80 || true
             exit 1
           fi
           PROJECT_DIR="$(dirname "$PROJECT_FILE")"
           echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-          echo "Найден Godot-проект: $PROJECT_DIR"
-
+          echo "Godot-проект найден: $PROJECT_DIR"
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
-
       - name: Install Android SDK packages
-        shell: bash
         run: |
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
-
       - name: Install Godot 4.3 and Android export templates
-        shell: bash
         run: |
           set -euo pipefail
           VERSION=4.3
@@ -63,9 +68,7 @@ jobs:
           mkdir templates-unpacked
           unzip -q templates.tpz -d templates-unpacked
           cp -a templates-unpacked/templates/. "$TEMPLATE_DIR/"
-
       - name: Export Android APK
-        shell: bash
         env:
           PROJECT_DIR: ${{ steps.project.outputs.dir }}
         run: |
@@ -74,7 +77,6 @@ jobs:
           "$GODOT_BIN" --headless --path "$PROJECT_DIR" --editor --quit
           "$GODOT_BIN" --headless --path "$PROJECT_DIR" --export-debug "Android" "$PROJECT_DIR/build/MoiMalysh3D.apk"
           test -s "$PROJECT_DIR/build/MoiMalysh3D.apk"
-
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
