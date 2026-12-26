@@ -14,11 +14,10 @@ jobs:
     runs-on: ubuntu-22.04
 
     steps:
-      # 1. Получаем файлы GitHub
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Ищем Godot-проект или распаковываем ZIP
+      # 1. Поиск проекта или распаковка ZIP
       - name: Find and unpack Godot project
         id: project
         shell: bash
@@ -52,41 +51,63 @@ jobs:
           fi
 
           PROJECT_DIR="$(dirname "$PROJECT_FILE")"
-
           echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
           echo "Project found: $PROJECT_DIR"
-
           ls -la "$PROJECT_DIR"
 
-      # 3. Устанавливаем Java
+      # 2. Java 17
       - name: Install Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      # 4. Подключаем Android SDK
-      - name: Install Android SDK tools
-        uses: android-actions/setup-android@v3
+      # 3. Установка Android SDK без setup-android
+      - name: Install Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
 
-      # 5. Устанавливаем компоненты SDK по отдельности
+          ANDROID_SDK_ROOT="$RUNNER_TEMP/android-sdk"
+          mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools"
+
+          echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$ANDROID_SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+
+          wget -q \
+            https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip \
+            -O "$RUNNER_TEMP/android-tools.zip"
+
+          mkdir -p "$RUNNER_TEMP/android-tools"
+          unzip -q "$RUNNER_TEMP/android-tools.zip" \
+            -d "$RUNNER_TEMP/android-tools"
+
+          mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools/latest"
+          mv "$RUNNER_TEMP/android-tools/cmdline-tools/"* \
+            "$ANDROID_SDK_ROOT/cmdline-tools/latest/"
+
+          echo "ANDROID SDK installed"
+
+      # 4. Установка компонентов SDK
       - name: Install Android SDK components
         shell: bash
         run: |
           set -euo pipefail
 
-          yes | sdkmanager --licenses || true
+          yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses || true
 
-          sdkmanager --install "platform-tools"
-          sdkmanager --install "platforms;android-34"
-          sdkmanager --install "build-tools;34.0.0"
-          sdkmanager --install "ndk;23.2.8568313"
-          sdkmanager --install "cmake;3.10.2.4988404"
+          sdkmanager --sdk_root="$ANDROID_HOME" --install \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
+            "ndk;23.2.8568313" \
+            "cmake;3.10.2.4988404"
 
-          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "Android SDK components installed"
 
-      # 6. Скачиваем Godot 4.3
+      # 5. Godot 4.3
       - name: Download Godot 4.3
         shell: bash
         run: |
@@ -105,10 +126,9 @@ jobs:
             -name 'Godot_v4.3-stable_linux.x86_64' | head -n 1)"
 
           chmod +x "$GODOT_BIN"
-
           echo "GODOT_BIN=$GODOT_BIN" >> "$GITHUB_ENV"
 
-      # 7. Устанавливаем Android export templates
+      # 6. Android export templates Godot
       - name: Install Godot Android export templates
         shell: bash
         run: |
@@ -129,7 +149,7 @@ jobs:
           cp -a "$RUNNER_TEMP/templates/templates/." \
             "$TEMPLATE_DIR/"
 
-      # 8. Настраиваем Android для Godot
+      # 7. Настройка Godot
       - name: Configure Godot Android SDK
         shell: bash
         run: |
@@ -145,7 +165,7 @@ jobs:
           export/android/java_sdk_path = "$JAVA_HOME"
           EOF
 
-      # 9. Импортируем проект
+      # 8. Импорт проекта
       - name: Import Godot project
         env:
           PROJECT_DIR: ${{ steps.project.outputs.dir }}
@@ -153,13 +173,10 @@ jobs:
         run: |
           set -euo pipefail
 
-          "$GODOT_BIN" \
-            --headless \
-            --editor \
-            --path "$PROJECT_DIR" \
-            --quit
+          "$GODOT_BIN" --headless --editor \
+            --path "$PROJECT_DIR" --quit
 
-      # 10. Собираем APK
+      # 9. Сборка APK
       - name: Build Android APK
         env:
           PROJECT_DIR: ${{ steps.project.outputs.dir }}
@@ -168,8 +185,6 @@ jobs:
           set -euo pipefail
 
           mkdir -p "$PROJECT_DIR/build"
-
-          echo "Starting Android APK export..."
 
           "$GODOT_BIN" \
             --headless \
@@ -184,7 +199,7 @@ jobs:
 
           ls -lh "$PROJECT_DIR/build/MoiMalysh3D.apk"
 
-      # 11. Загружаем APK для скачивания
+      # 10. Загрузка APK
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
