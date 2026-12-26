@@ -52,7 +52,7 @@ func _ready() -> void:
     _make_room()
     _make_baby()
     _make_ui()
-    _apply_room()
+    _switch_room(room_index)
     _refresh_ui()
     set_process(true)
 
