@@ -1,10 +1,11 @@
-name: Build APK from ZIP archive
+name: Build Moi Malysh 3D APK
 
 on:
   workflow_dispatch:
   push:
+    branches: [ main, master ]
     paths:
-      - '*.zip'
+      - '**'
       - '.github/workflows/build-apk.yml'
 
 permissions:
@@ -17,25 +18,19 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Find and unpack Android project ZIP
+      - name: Find Godot project
+        id: project
         shell: bash
         run: |
           set -euo pipefail
-          ARCHIVE="$(find . -maxdepth 1 -type f -iname '*.zip' | head -n 1)"
-          if [ -z "$ARCHIVE" ]; then
-            echo "В корне репозитория не найден ZIP-архив Android-проекта."
+          PROJECT_FILE="$(find . -type f -name project.godot -not -path './.git/*' | head -n 1)"
+          if [ -z "$PROJECT_FILE" ]; then
+            echo 'ERROR: Не найден project.godot. Загрузите содержимое папки MoiMalysh_3D_FullGame в репозиторий.'
             exit 1
           fi
-          mkdir -p unpacked
-          unzip -q "$ARCHIVE" -d unpacked
-          SETTINGS="$(find unpacked -type f \( -name settings.gradle -o -name settings.gradle.kts \) | head -n 1)"
-          if [ -z "$SETTINGS" ]; then
-            echo "В ZIP не найден settings.gradle."
-            exit 1
-          fi
-          PROJECT_DIR="$(dirname "$SETTINGS")"
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          test -d "$PROJECT_DIR/app"
+          PROJECT_DIR="$(dirname "$PROJECT_FILE")"
+          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "Найден Godot-проект: $PROJECT_DIR"
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -43,36 +38,46 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Configure Android SDK
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Install Godot 4.3 and Android export templates
         shell: bash
         run: |
           set -euo pipefail
-          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
-          SDKMANAGER="$(find "$SDK/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1)"
-          if [ -z "$SDKMANAGER" ]; then
-            echo "sdkmanager не найден."
-            exit 1
-          fi
-          yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses >/dev/null || true
-          "$SDKMANAGER" --sdk_root="$SDK" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          VERSION=4.3
+          wget -q "https://github.com/godotengine/godot/releases/download/${VERSION}-stable/Godot_v${VERSION}-stable_linux.x86_64.zip" -O godot.zip
+          unzip -q godot.zip -d godot-bin
+          GODOT_BIN="$(find godot-bin -type f -name 'Godot_v*' | head -n 1)"
+          chmod +x "$GODOT_BIN"
+          echo "GODOT_BIN=$GODOT_BIN" >> "$GITHUB_ENV"
+          TEMPLATE_DIR="$HOME/.local/share/godot/export_templates/${VERSION}.stable"
+          mkdir -p "$TEMPLATE_DIR"
+          wget -q "https://github.com/godotengine/godot/releases/download/${VERSION}-stable/Godot_v${VERSION}-stable_export_templates.tpz" -O templates.tpz
+          mkdir templates-unpacked
+          unzip -q templates.tpz -d templates-unpacked
+          cp -a templates-unpacked/templates/. "$TEMPLATE_DIR/"
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-
-      - name: Build APK
+      - name: Export Android APK
         shell: bash
+        env:
+          PROJECT_DIR: ${{ steps.project.outputs.dir }}
         run: |
           set -euo pipefail
-          cd "$PROJECT_DIR"
-          gradle --no-daemon clean assembleDebug
+          mkdir -p "$PROJECT_DIR/build"
+          "$GODOT_BIN" --headless --path "$PROJECT_DIR" --editor --quit
+          "$GODOT_BIN" --headless --path "$PROJECT_DIR" --export-debug "Android" "$PROJECT_DIR/build/MoiMalysh3D.apk"
+          test -s "$PROJECT_DIR/build/MoiMalysh3D.apk"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MoiMalysh-debug-apk
-          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+          name: MoiMalysh3D-Android-APK
+          path: ${{ steps.project.outputs.dir }}/build/MoiMalysh3D.apk
           if-no-files-found: error
