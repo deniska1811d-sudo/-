@@ -1,0 +1,18 @@
+ИСПРАВЛЕНА ОШИБКА СБОРКИ
+
+На скриншоте старый workflow искал settings.gradle. Это неверно: проект «Мой малыш 3D» сделан на Godot, а не на Android Gradle.
+
+Что исправлено:
+- Workflow ищет project.godot, а не settings.gradle.
+- Устанавливает Java 17, Android SDK, Godot 4.3 и Android export templates.
+- Экспортирует Android APK и загружает его как артефакт MoiMalysh3D-Android-APK.
+
+Как загрузить на GitHub:
+1. Распакуйте этот ZIP на компьютере.
+2. Откройте папку MoiMalysh_3D_FullGame.
+3. Загрузите ВСЁ её содержимое в корень репозитория GitHub, включая скрытую папку .github.
+4. Удалите или отключите старый workflow, который ищет settings.gradle, чтобы он не запускался параллельно.
+5. Откройте вкладку Actions и запустите Build Moi Malysh 3D APK.
+6. После успешного запуска скачайте MoiMalysh3D-Android-APK в Artifacts.
+
+Важно: исправление устраняет ошибку поиска Gradle-файла. Успешная сборка APK ещё должна быть подтверждена самим GitHub Actions.
